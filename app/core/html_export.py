@@ -24,6 +24,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.config import FAULT_TYPES
+from app.core.core_stats_definitions import CORE_STAT_DEFINITIONS
 
 
 # Mirrors the in-app palette so the exported file matches the screen.
@@ -136,36 +137,18 @@ def _stat_rows() -> list[tuple]:
         ("Aces / Aced",
          lambda s: ("pair", s["aces"], s["aced"]),
          lambda s: s["aces"] == 0 and s["aced"] == 0),
-        ("Receive",
-         lambda s: ("ratio", s["good_receives"], s["total_receives"]),
-         lambda s: s["good_receives"] == 0),
-        ("Weak Receives",
-         lambda s: ("ratio", s["weak_receives"], s["total_receives"]),
-         lambda s: s["weak_receives"] == 0),
-        ("Clean Side-outs",
-         lambda s: ("ratio", s["clean_side_outs"], s["total_receives"]),
-         lambda s: s["clean_side_outs"] == 0),
-        ("Side-outs",
-         lambda s: ("ratio", s["side_outs"], s["total_receives"]),
-         lambda s: s["side_outs"] == 0),
-        ("Holds",
-         lambda s: ("ratio", s["holds"], s["total_receives"]),
-         lambda s: s["holds"] == 0),
         ("Breaks/Broken",
          lambda s: ("pair", s["breaks_for"], s["breaks_against"]),
          lambda s: s["breaks_for"] == 0 and s["breaks_against"] == 0),
-        ("Touches",
-         lambda s: ("ratio", s["total_touches"], s["opponent_hits"]),
-         lambda s: s["total_touches"] == 0),
-        ("Weak Touches",
-         lambda s: ("ratio", s["weak_touches"], s["total_touches"]),
-         lambda s: s["weak_touches"] == 0),
-        ("Weak Sets",
-         lambda s: ("ratio", s["weak_sets"], s["sets"]),
-         lambda s: s["weak_sets"] == 0),
-        ("Weak Hits",
-         lambda s: ("ratio", s["weak_hits"], s["hits"]),
-         lambda s: s["weak_hits"] == 0),
+        ("Holds",
+         lambda s: ("ratio", s["holds"], s["total_receives"]),
+         lambda s: s["holds"] == 0),
+        ("Side-outs",
+         lambda s: ("ratio", s["side_outs"], s["total_receives"]),
+         lambda s: s["side_outs"] == 0),
+        ("Clean Side-outs",
+         lambda s: ("ratio", s["clean_side_outs"], s["total_receives"]),
+         lambda s: s["clean_side_outs"] == 0),
         ("Errors",
          lambda s: ("plain", s["total_errors"]),
          lambda s: s["total_errors"] == 0),
@@ -175,13 +158,40 @@ def _stat_rows() -> list[tuple]:
         ("Set Errors",
          lambda s: ("ratio", s["set_errors_total"], s["sets"]),
          lambda s: s["set_errors_total"] == 0),
-        ("First Fault",
-         lambda s: ("ratio", s["faults_total"], s["total_serves"]),
-         lambda s: s["faults_total"] == 0),
         ("Double Faults",
-         lambda s: ("ratio", s["double_faults_total"], s["total_serves"]),
+         lambda s: ("ratio", s["double_faults_total"], s["points_served"]),
          lambda s: s["double_faults_total"] == 0),
+        ("First Fault",
+         lambda s: ("ratio", s["single_faults_total"], s["points_served"]),
+            lambda s: s["single_faults_total"] == 0),
+           ("Finish Hits",
+            lambda s: ("ratio", s["finish_hits"], s["hits"]),
+            lambda s: s["finish_hits"] == 0),
+           ("Touches",
+            lambda s: ("ratio", s["total_touches"], s["opponent_hits"]),
+            lambda s: s["total_touches"] == 0),
+           ("Weak Touches",
+            lambda s: ("ratio", s["weak_touches"], s["total_touches"]),
+            lambda s: s["weak_touches"] == 0),
+           ("Weak Receives",
+            lambda s: ("ratio", s["weak_receives"], s["total_receives"]),
+            lambda s: s["weak_receives"] == 0),
+           ("Weak Sets",
+            lambda s: ("ratio", s["weak_sets"], s["sets"]),
+            lambda s: s["weak_sets"] == 0),
+           ("Weak Hits",
+            lambda s: ("ratio", s["weak_hits"], s["hits"]),
+            lambda s: s["weak_hits"] == 0),
     ]
+
+def _core_stat_label_html(label: str) -> str:
+    definition = CORE_STAT_DEFINITIONS.get(label)
+    if not definition:
+        return _esc(label)
+    return (
+        f'{_esc(label)} '
+        f'<span class="stat-help" title="{_esc(definition)}">ⓘ</span>'
+    )
 
 
 # --------------------------------------------------------------------- #
@@ -233,6 +243,36 @@ def render_analysis_html(
 <footer>Exported {_esc(datetime.now().strftime("%Y-%m-%d %H:%M"))} · Roundnet Stats Tracker</footer>
 </main>
 {_TAB_SCRIPT if per_game else ""}
+</body>
+</html>
+"""
+
+
+def render_player_core_stats_html(stats: dict) -> str:
+    """Build a compact self-contained HTML document with only the
+    per-player Core stats table."""
+    title = f"{_doc_title(stats)} · Core stats (per player)"
+    body = (
+        _render_header(stats, None)
+        + '<section class="card">'
+        + '<h2>Core stats — per player</h2>'
+        + _render_core_stats_table(
+            "Per player", _columns_player(stats), include_help=True
+        )
+        + '</section>'
+    )
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{_esc(title)}</title>
+<style>{_css()}</style>
+</head>
+<body>
+<main class="container">
+{body}
+<footer>Exported {_esc(datetime.now().strftime("%Y-%m-%d %H:%M"))} · Roundnet Stats Tracker</footer>
+</main>
 </body>
 </html>
 """
@@ -596,14 +636,18 @@ def _render_core_stats(stats: dict) -> str:
     return (
         '<section class="card">'
         '<h2>Core stats</h2>'
-        + _render_core_stats_table("Per team", _columns_team(stats))
-        + _render_core_stats_table("Per player", _columns_player(stats))
+        + _render_core_stats_table(
+            "Per team", _columns_team(stats), include_help=True
+        )
+        + _render_core_stats_table(
+            "Per player", _columns_player(stats), include_help=True
+        )
         + '</section>'
     )
 
 
 def _render_core_stats_table(
-    sub_label: str, columns: list[tuple[str, dict]],
+    sub_label: str, columns: list[tuple[str, dict]], include_help: bool = True,
 ) -> str:
     rows = _stat_rows()
     header_cells = "".join(f"<th>{_esc(c[0])}</th>" for c in columns)
@@ -625,9 +669,8 @@ def _render_core_stats_table(
             cells.append(
                 f'<td style="color:{color}; font-weight:{weight}">{cell_html}</td>'
             )
-        body.append(
-            f'<tr><td class="label">{_esc(label)}</td>{"".join(cells)}</tr>'
-        )
+        label_html = _core_stat_label_html(label) if include_help else _esc(label)
+        body.append(f'<tr><td class="label">{label_html}</td>{"".join(cells)}</tr>')
     return (
         f'<h3>{_esc(sub_label)}</h3>'
         '<table class="stats-table">'
@@ -656,7 +699,7 @@ def _render_fault_table(
             if k not in fault_types:
                 fault_types.append(k)
 
-    SUMMARY = ("First Faults", "Double Faults")
+    SUMMARY = ("Double Faults", "First Faults")
     row_labels = fault_types + list(SUMMARY)
 
     header_cells = "".join(f"<th>{_esc(c[0])}</th>" for c in columns)
@@ -667,10 +710,10 @@ def _render_fault_table(
         lbl_weight = "bold" if is_summary else "normal"
         cells = []
         for _name, src in columns:
-            if label == "First Faults":
-                value = src["faults_total"]
-            elif label == "Double Faults":
+            if label == "Double Faults":
                 value = src["double_faults_total"]
+            elif label == "First Faults":
+                value = src["single_faults_total"]
             else:
                 value = src["all_faults_by_type"].get(label, 0)
             color = PALETTE["dim"] if value == 0 else _heat_color(value)
@@ -936,6 +979,13 @@ footer {{
     color: {p["label"]};
     text-align: left;
     font-weight: 500;
+}}
+.stats-table td.label .stat-help {{
+    margin-left: 4px;
+    color: {p["summary"]};
+    font-weight: 600;
+    font-size: 11px;
+    cursor: help;
 }}
 .stats-table .sub {{
     color: {p["dim2"]}; font-size: 11px;

@@ -26,7 +26,11 @@ from app.core.analysis import (
     compute_match_stats, compute_roundx_scores,
 )
 from app.core.csv_import import import_game_from_csv, CsvImportError
-from app.core.html_export import render_analysis_html
+from app.core.core_stats_definitions import CORE_STAT_DEFINITIONS
+from app.core.html_export import (
+    render_analysis_html,
+    render_player_core_stats_html,
+)
 from app.core.match_grouping import group_games_into_matches
 from app.db import games_repo
 from app.ui.widgets.game_flow import GameFlowStrip, GameFlowChart
@@ -217,45 +221,21 @@ def _stat_rows():
          lambda s: _fmt_pair(s["aces"], s["aced"]),
          lambda s: s["aces"] == 0 and s["aced"] == 0,
          False),
-        ("Receive",
-         lambda s: _fmt_ratio(s["good_receives"], s["total_receives"]),
-         lambda s: s["good_receives"] == 0,
-         True),
-        ("Weak Receives",
-         lambda s: _fmt_ratio(s["weak_receives"], s["total_receives"]),
-         lambda s: s["weak_receives"] == 0,
-         True),
-        ("Clean Side-outs",
-         lambda s: _fmt_ratio(s["clean_side_outs"], s["total_receives"]),
-         lambda s: s["clean_side_outs"] == 0,
+        ("Breaks/Broken",
+         lambda s: _fmt_pair(s["breaks_for"], s["breaks_against"]),
+         lambda s: s["breaks_for"] == 0 and s["breaks_against"] == 0,
+         False),
+        ("Holds",
+         lambda s: _fmt_ratio(s["holds"], s["total_receives"]),
+         lambda s: s["holds"] == 0,
          True),
         ("Side-outs",
          lambda s: _fmt_ratio(s["side_outs"], s["total_receives"]),
          lambda s: s["side_outs"] == 0,
          True),
-        ("Holds",
-         lambda s: _fmt_ratio(s["holds"], s["total_receives"]),
-         lambda s: s["holds"] == 0,
-         True),
-        ("Breaks/Broken",
-         lambda s: _fmt_pair(s["breaks_for"], s["breaks_against"]),
-         lambda s: s["breaks_for"] == 0 and s["breaks_against"] == 0,
-         False),
-        ("Touches",
-         lambda s: _fmt_ratio(s["total_touches"], s["opponent_hits"]),
-         lambda s: s["total_touches"] == 0,
-         True),
-        ("Weak Touches",
-         lambda s: _fmt_ratio(s["weak_touches"], s["total_touches"]),
-         lambda s: s["weak_touches"] == 0,
-         True),
-        ("Weak Sets",
-         lambda s: _fmt_ratio(s["weak_sets"], s["sets"]),
-         lambda s: s["weak_sets"] == 0,
-         True),
-        ("Weak Hits",
-         lambda s: _fmt_ratio(s["weak_hits"], s["hits"]),
-         lambda s: s["weak_hits"] == 0,
+        ("Clean Side-outs",
+         lambda s: _fmt_ratio(s["clean_side_outs"], s["total_receives"]),
+         lambda s: s["clean_side_outs"] == 0,
          True),
         # Errors — Hit / Set only (receive- and touch-sourced errors are
         # excluded from analysis by design; see analysis.ERROR_SOURCE_EVENTS).
@@ -271,16 +251,39 @@ def _stat_rows():
          lambda s: _fmt_ratio(s["set_errors_total"], s["sets"]),
          lambda s: s["set_errors_total"] == 0,
          True),
-        ("First Fault",
-         lambda s: _fmt_ratio(s["faults_total"], s["total_serves"]),
-         lambda s: s["faults_total"] == 0,
-         True),
         ("Double Faults",
-         lambda s: _fmt_ratio(s["double_faults_total"], s["total_serves"]),
+         lambda s: _fmt_ratio(s["double_faults_total"], s["points_served"]),
          lambda s: s["double_faults_total"] == 0,
          True),
+        ("First Fault",
+         lambda s: _fmt_ratio(s["single_faults_total"], s["points_served"]),
+         lambda s: s["single_faults_total"] == 0,
+            True),
+           ("Finish Hits",
+            lambda s: _fmt_ratio(s["finish_hits"], s["hits"]),
+            lambda s: s["finish_hits"] == 0,
+            True),
+           ("Touches",
+            lambda s: _fmt_ratio(s["total_touches"], s["opponent_hits"]),
+            lambda s: s["total_touches"] == 0,
+            True),
+           ("Weak Touches",
+            lambda s: _fmt_ratio(s["weak_touches"], s["total_touches"]),
+            lambda s: s["weak_touches"] == 0,
+            True),
+           ("Weak Receives",
+            lambda s: _fmt_ratio(s["weak_receives"], s["total_receives"]),
+            lambda s: s["weak_receives"] == 0,
+            True),
+           ("Weak Sets",
+            lambda s: _fmt_ratio(s["weak_sets"], s["sets"]),
+            lambda s: s["weak_sets"] == 0,
+            True),
+           ("Weak Hits",
+            lambda s: _fmt_ratio(s["weak_hits"], s["hits"]),
+            lambda s: s["weak_hits"] == 0,
+         True),
     ]
-
 
 def _grab_widget_b64(widget: QWidget, width: int, height: int) -> str:
     """Render `widget` at the given pixel size to a base64-encoded PNG.
@@ -380,6 +383,18 @@ class AnalysisScreen(QWidget):
         self._btn_export_html.clicked.connect(self._on_export_html_clicked)
         self._btn_export_html.hide()
         picker.addWidget(self._btn_export_html)
+        self._btn_export_core_players_html = QPushButton(
+            "📤  Export Core Stats HTML…"
+        )
+        self._btn_export_core_players_html.setMinimumHeight(34)
+        self._btn_export_core_players_html.setToolTip(
+            "Save only per-player Core stats as a self-contained HTML file"
+        )
+        self._btn_export_core_players_html.clicked.connect(
+            self._on_export_core_players_html_clicked
+        )
+        self._btn_export_core_players_html.hide()
+        picker.addWidget(self._btn_export_core_players_html)
         self._btn_import = QPushButton("📥  Import CSV…")
         self._btn_import.setMinimumHeight(34)
         self._btn_import.clicked.connect(self._on_import_clicked)
@@ -631,6 +646,42 @@ class AnalysisScreen(QWidget):
             except Exception:
                 pass
 
+    def _on_export_core_players_html_clicked(self) -> None:
+        if not self._current_stats:
+            return
+        default_name = self._default_export_filename(self._current_stats)
+        default_name = default_name.replace(".html", "_core_players.html")
+        default_path = str(EXPORTS_DIR / default_name)
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export per-player core stats as HTML",
+            default_path,
+            "HTML files (*.html);;All files (*.*)",
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".html"):
+            path += ".html"
+
+        try:
+            html_text = render_player_core_stats_html(self._current_stats)
+            Path(path).write_text(html_text, encoding="utf-8")
+        except Exception as e:
+            QMessageBox.critical(self, "Export failed", str(e))
+            return
+
+        msg = QMessageBox(self)
+        msg.setWindowTitle("HTML exported")
+        msg.setText(f"File saved:\n{path}")
+        open_btn = msg.addButton("Open folder", QMessageBox.ButtonRole.ActionRole)
+        msg.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
+        msg.exec()
+        if msg.clickedButton() == open_btn:
+            try:
+                os.startfile(os.path.dirname(path))
+            except Exception:
+                pass
+
     def _default_export_filename(self, stats: dict) -> str:
         g = stats["game"]
         stamp = datetime.now().strftime("%Y%m%d_%H%M")
@@ -756,6 +807,7 @@ class AnalysisScreen(QWidget):
         self._clear_body()
         self._btn_change_game.hide()
         self._btn_export_html.hide()
+        self._btn_export_core_players_html.hide()
         self._match_toggle_wrap.hide()
         self._stack.setCurrentIndex(0)
 
@@ -763,6 +815,7 @@ class AnalysisScreen(QWidget):
         """Switch to the rendered-analysis view."""
         self._btn_change_game.show()
         self._btn_export_html.show()
+        self._btn_export_core_players_html.show()
         self._match_toggle_wrap.setVisible(self._current_match_games is not None)
         self._stack.setCurrentIndex(1)
 
@@ -1201,8 +1254,12 @@ class AnalysisScreen(QWidget):
         for r, row in enumerate(rows):
             label, getter, is_zero, _is_pct = row[0], row[1], row[2], row[3]
             tbl.setRowHeight(r, row_h)
-            lbl_item = _cell(label)
+            definition = CORE_STAT_DEFINITIONS.get(label)
+            label_text = f"{label}  ⓘ" if definition else label
+            lbl_item = _cell(label_text)
             lbl_item.setForeground(QBrush(LABEL_COLOR))
+            if definition:
+                lbl_item.setToolTip(definition)
             tbl.setItem(r, 0, lbl_item)
             for c, (_, src) in enumerate(columns, start=1):
                 color = DIM_COLOR if is_zero(src) else HOT_COLOR
@@ -1232,7 +1289,7 @@ class AnalysisScreen(QWidget):
                 if k not in fault_types:
                     fault_types.append(k)
 
-        SUMMARY_LABELS = ("First Faults", "Double Faults")
+        SUMMARY_LABELS = ("Double Faults", "First Faults")
         row_labels = fault_types + list(SUMMARY_LABELS)
 
         tbl = QTableWidget()
@@ -1260,10 +1317,10 @@ class AnalysisScreen(QWidget):
             tbl.setItem(r, 0, lbl_item)
 
             for c, (_, src) in enumerate(columns, start=1):
-                if label == "First Faults":
-                    value = src["faults_total"]
-                elif label == "Double Faults":
+                if label == "Double Faults":
                     value = src["double_faults_total"]
+                elif label == "First Faults":
+                    value = src["single_faults_total"]
                 else:
                     value = src["all_faults_by_type"].get(label, 0)
 
